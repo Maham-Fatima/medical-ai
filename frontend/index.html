@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Upload Medical Report</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f6f8;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        h1 {
+            color: #333;
+        }
+
+        form {
+            background: #fff;
+            padding: 20px 30px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            width: 300px;
+        }
+
+        input[type="text"], input[type="file"] {
+            margin-bottom: 15px;
+            padding: 8px 10px;
+            border-radius: 5px;
+            border: 1px solid #ccc;
+        }
+
+        button {
+            padding: 10px;
+            border: none;
+            border-radius: 5px;
+            background-color: #4caf50;
+            color: #fff;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        button:hover {
+            background-color: #45a049;
+        }
+
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+
+        #message {
+            margin-top: 15px;
+            padding: 10px;
+            border-radius: 5px;
+            min-width: 300px;
+            text-align: center;
+        }
+
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Upload Medical Report</h1>
+
+    <form id="uploadForm">
+        <input type="text" name="user_name" id="user_name" placeholder="Enter Your Name" required>
+        <input type="text" name="city" id="city" placeholder="Enter Your City To Get Recommendation" required>
+        <input type="file" name="file" id="file" accept="image/*" required>
+        <button type="button" id="uploadButton">Upload Report</button>
+    </form>
+
+    <div id="message"></div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const uploadForm = document.getElementById("uploadForm");
+            const uploadButton = document.getElementById("uploadButton");
+            const messageDiv = document.getElementById("message");
+            let evtSource = null;
+            
+            // Prevent form submission on Enter key
+            uploadForm.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                }
+            });
+
+            uploadButton.addEventListener("click", async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+
+                const userName = document.getElementById("user_name").value.trim();
+                const fileInput = document.getElementById("file");
+                const city = document.getElementById("city").value.trim();
+                const file = fileInput.files[0];
+
+                // Validation
+                if (!userName) {
+                    showMessage("Please enter your name.", "error");
+                    return;
+                }
+                
+                if (!city) {
+                    showMessage("Please enter your city.", "error");
+                    return;
+                }
+                
+                if (!file) {
+                    showMessage("Please select a file.", "error");
+                    return;
+                }
+
+                // Check file type
+                if (!file.type.startsWith('image/')) {
+                    showMessage("Please select an image file.", "error");
+                    return;
+                }
+
+                // Disable button and show loading state
+                uploadButton.disabled = true;
+                uploadButton.textContent = "Uploading...";
+                showMessage("Uploading your report...", "info");
+
+                const formData = new FormData();
+                formData.append("user_name", userName);
+                formData.append("file", file);
+                formData.append("city", city);
+
+                try {
+                    const response = await fetch("http://127.0.0.1:8000/upload-report/", {
+                        method: "POST",
+                        body: formData,
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+
+                    const result = await response.json();
+                    
+                    if (result.token) {
+                        showMessage(`Report uploaded successfully! Task queued for processing.`, "success");
+                        console.log("Token received:", result.token);
+                        
+                        // Start listening for SSE updates
+                        setupSSE(result.token);
+                    } else {
+                        showMessage(`Error: ${result.detail || "Something went wrong"}`, "error");
+                    }
+                } catch (error) {
+                    showMessage(`Error: ${error.message}`, "error");
+                    console.error("Upload error:", error);
+                } finally {
+                    // Re-enable button
+                    uploadButton.disabled = false;
+                    uploadButton.textContent = "Upload Report";
+                }
+            });
+
+            function setupSSE(token) {
+                // Close previous connection if exists
+                if (evtSource) {
+                    evtSource.close();
+                }
+
+                // Create new SSE connection
+                evtSource = new EventSource(`http://127.0.0.1:8000/events/${token}`);
+                
+                evtSource.onopen = () => {
+                    console.log("SSE connected");
+                    showMessage("Connected to processing updates...", "info");
+                };
+                
+                evtSource.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        console.log("SSE update:", data);
+                        
+                        // Update message based on status
+                        if (data.status === "PROCESSING") {
+                            uploadButton.disabled = true;
+                            showMessage("Processing your report...", "info");
+                        } else if (data.status === "COMPLETED") {
+                            uploadButton.disabled = false;
+                            showMessage("Processing completed!", "success", data);
+                            if (evtSource) evtSource.close();
+                        } else if (data.status === "FAILED") {
+                            uploadButton.disabled = false;
+                            showMessage(`Processing failed: ${data.error || "Unknown error"}`, "error");
+                            if (evtSource) evtSource.close();
+                        }
+                        
+                        // Close connection if final state
+                        if (data.status === "COMPLETED" || data.status === "FAILED") {
+                            if (evtSource) {
+                                evtSource.close();
+                                evtSource = null;
+                            }
+                        }
+                    } catch (error) {
+                        console.error("Error parsing SSE data:", error);
+                    }
+                };
+                
+                evtSource.onerror = (err) => {
+                    console.error("SSE error:", err);
+                    showMessage("Connection to updates lost. You may need to refresh.", "error");
+                    if (evtSource) {
+                        evtSource.close();
+                        evtSource = null;
+                    }
+                };
+            }
+
+            function showMessage(message, type = "info", data = null) {
+                messageDiv.innerHTML = message;
+                messageDiv.className = type;
+                if (type === "success"){
+                    messageDiv.innerHTML += data ? `<br>Diagnosis: ${data.diagnosis}<br>Severity: ${data.severity}<br>Recommendation: ${data.recommendation}` : '';
+                }
+            }
+
+            // Clean up SSE connection when page is about to unload
+            window.addEventListener('beforeunload', function() {
+                if (evtSource) {
+                    evtSource.close();
+                }
+            });
+        });
+    </script>
+
+</body>
+</html>

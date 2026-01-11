@@ -1,0 +1,13 @@
+execute consumer.py
+execute fastapi using uvicorn main:app --reload
+pull rabbbitmq:3-managment
+run container
+create uploads folder so seperate process can get file
+assign task to queue to reduce delay and workload on server
+rabbitmq makes sure task is done even if server stops
+consumer is provided 2 worker to reduce delays
+using sse to get response in browser by keeping connection open
+use queue provided by asyncio so CPU does not block operation when idle
+create stream request for getting response that run in while loop and check db every second
+request will be made right after report generation request
+use token to avoid IDOR (Insecure Direct Object Reference)

@@ -1,0 +1,11 @@
+fastapi 
+uvicorn 
+python-multipart
+azure-storage-blob
+pytesseract 
+pillow
+mysql-connector-python
+sqlalchemy
+alembic
+requests  
+pika
